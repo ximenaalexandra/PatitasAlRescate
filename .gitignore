@@ -10,6 +10,10 @@
 /[Rr]ecordings/
 /Evidencias/
 
+# Respaldos locales y archivos retirados
+/_Respaldo_*/
+/_Sin_uso/
+
 # Archivos de IDE y del sistema
 .vs/
 .vscode/
@@ -17,6 +21,7 @@
 *.csproj
 *.unityproj
 *.sln
+*.slnx
 *.suo
 *.tmp
 *.user

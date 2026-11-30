@@ -168,15 +168,107 @@ public class UIJuego : MonoBehaviour
         if (fin != null) fin();
     }
 
-    public void ActualizarVidas(int vidas)
+    // jugador: 0 = un jugador · 1 = J1 · 2 = J2 (cada una con su propia fila de corazones)
+    public void ActualizarVidas(int vidas, int jugador = 0)
     {
-        for (int i = 0; i < corazones.Length; i++)
-            corazones[i].sprite = i < vidas ? corazonLleno : corazonVacio;
+        var fila = jugador == 2 ? corazonesJ2 : corazones;
+        if (fila == null) return;
+        for (int i = 0; i < fila.Length; i++)
+            if (fila[i] != null) fila[i].sprite = i < vidas ? corazonLleno : corazonVacio;
     }
 
-    public void ActualizarPoder(float fraccion)
+    public void ActualizarPoder(float fraccion, int jugador = 0)
     {
-        if (barraPoder != null) barraPoder.anchorMax = new Vector2(Mathf.Clamp01(fraccion), 1f);
+        var barra = jugador == 2 ? barraPoderJ2 : barraPoder;
+        if (barra != null) barra.anchorMax = new Vector2(Mathf.Clamp01(fraccion), 1f);
+    }
+
+    // ───── Modo 2 jugadores: HUD con corazones y poder separados para J1 y J2 ─────
+    public static readonly Color ColorJ1 = new Color(1f, 0.82f, 0.3f);
+    public static readonly Color ColorJ2 = new Color(0.45f, 0.85f, 1f);
+    const float DesplazamientoJ2 = 220f;   // la fila de J2 va a la derecha de la de J1
+
+    Image[] corazonesJ2;
+    RectTransform barraPoderJ2;
+    GameObject etiquetaJ2, marcoJ2;
+    Text etiquetaVidas;
+    string textoVidasOriginal;
+    Color colorEtiquetaOriginal, colorPoderOriginal;
+    RectTransform marcoJ1;
+    Vector2 marcoJ1OffsetMax;
+    bool dosJugadoresListo;
+
+    public void ModoDosJugadores(bool activo)
+    {
+        if (corazones == null || corazones.Length == 0 || corazones[0] == null) return;
+        var fila = corazones[0].rectTransform.parent;
+        if (etiquetaVidas == null)
+        {
+            var t = fila.Find("EtiquetaVidas");
+            if (t != null) etiquetaVidas = t.GetComponent<Text>();
+            if (etiquetaVidas != null) { textoVidasOriginal = etiquetaVidas.text; colorEtiquetaOriginal = etiquetaVidas.color; }
+            if (barraPoder != null)
+            {
+                marcoJ1 = barraPoder.parent != null ? barraPoder.parent.parent as RectTransform : null;
+                if (marcoJ1 != null) marcoJ1OffsetMax = marcoJ1.offsetMax;
+                var img = barraPoder.GetComponent<Image>();
+                if (img != null) colorPoderOriginal = img.color;
+            }
+        }
+
+        if (activo && !dosJugadoresListo)
+        {
+            // Corazones de J2: copia de la fila de J1, corrida a la derecha
+            corazonesJ2 = new Image[corazones.Length];
+            for (int i = 0; i < corazones.Length; i++)
+            {
+                var c = Instantiate(corazones[i].gameObject, fila);
+                c.name = "CorazonJ2_" + (i + 1);
+                ((RectTransform)c.transform).anchoredPosition += new Vector2(DesplazamientoJ2, 0f);
+                corazonesJ2[i] = c.GetComponent<Image>();
+            }
+            if (etiquetaVidas != null)
+            {
+                etiquetaJ2 = Instantiate(etiquetaVidas.gameObject, fila);
+                etiquetaJ2.name = "EtiquetaJ2";
+                ((RectTransform)etiquetaJ2.transform).anchoredPosition += new Vector2(DesplazamientoJ2, 0f);
+                var t2 = etiquetaJ2.GetComponent<Text>();
+                t2.text = "J2";
+                t2.color = ColorJ2;
+            }
+            // Barra de poder partida en dos: mitad izquierda J1, mitad derecha J2
+            if (marcoJ1 != null)
+            {
+                var bp = (RectTransform)marcoJ1.parent;
+                float ancho = bp.rect.width - marcoJ1.offsetMin.x + marcoJ1OffsetMax.x;
+                float mitad = ancho * 0.5f - 4f;
+                marcoJ2 = Instantiate(marcoJ1.gameObject, bp);
+                marcoJ2.name = "MarcoJ2";
+                var rt2 = (RectTransform)marcoJ2.transform;
+                rt2.offsetMin = new Vector2(marcoJ1.offsetMin.x + mitad + 8f, marcoJ1.offsetMin.y);
+                rt2.offsetMax = marcoJ1OffsetMax;
+                marcoJ1.offsetMax = new Vector2(marcoJ1OffsetMax.x - mitad - 8f, marcoJ1OffsetMax.y);
+                barraPoderJ2 = marcoJ2.transform.Find(barraPoder.parent.name + "/" + barraPoder.name) as RectTransform;   // Marco > Area > Valor
+                var imgJ2 = barraPoderJ2 != null ? barraPoderJ2.GetComponent<Image>() : null;
+                if (imgJ2 != null) imgJ2.color = ColorJ2;
+                var imgJ1 = barraPoder.GetComponent<Image>();
+                if (imgJ1 != null) imgJ1.color = ColorJ1;
+            }
+            if (etiquetaVidas != null) { etiquetaVidas.text = "J1"; etiquetaVidas.color = ColorJ1; }
+            dosJugadoresListo = true;
+        }
+        else if (!activo && dosJugadoresListo)
+        {
+            if (corazonesJ2 != null) foreach (var c in corazonesJ2) if (c != null) Destroy(c.gameObject);
+            if (etiquetaJ2 != null) Destroy(etiquetaJ2);
+            if (marcoJ2 != null) Destroy(marcoJ2);
+            corazonesJ2 = null; barraPoderJ2 = null;
+            if (marcoJ1 != null) marcoJ1.offsetMax = marcoJ1OffsetMax;
+            var imgJ1 = barraPoder != null ? barraPoder.GetComponent<Image>() : null;
+            if (imgJ1 != null) imgJ1.color = colorPoderOriginal;
+            if (etiquetaVidas != null) { etiquetaVidas.text = textoVidasOriginal; etiquetaVidas.color = colorEtiquetaOriginal; }
+            dosJugadoresListo = false;
+        }
     }
 
     public void ActualizarInventario(string nombre, int cantidad, int total, Sprite icono)

@@ -12,7 +12,8 @@ public class LevelManager : MonoBehaviour
 {
     public static LevelManager Instancia;
     public const int TotalNiveles = 4;
-    public static readonly string[] NombresNiveles = { "Curar heridas", "Alimentar", "Bañar y limpiar", "Feria de adopción" };
+    // Cada nivel es una estación del año (ver Estaciones.cs)
+    public static readonly string[] NombresNiveles = Estaciones.NombresNiveles;
 
     [Header("Configuración del nivel")]
     public int numeroNivel = 1;
@@ -25,6 +26,12 @@ public class LevelManager : MonoBehaviour
     public bool sinDanio = false;
     [Range(1, 3)] public int dificultad = 1;   // dificultad de los minijuegos de cuidado
     public float penalizacionFallo = 10f;     // segundos que se pierden al fallar un cuidado              // solo en el modo prueba: los obstáculos no quitan corazones
+
+    [Header("Dificultad (Momento 3)")]
+    [Tooltip("Si se deja vacío, se carga solo desde Resources/Niveles/Nivel<numero>")]
+    public LevelConfig config;
+    public int pistas = 3;            // -1 = ilimitadas
+    public float costoPista = 5f;     // segundos que cuesta una pista en niveles con tiempo
 
     [Header("Objetos para cuidar")]
     public string nombreItems = "Botiquines";
@@ -63,16 +70,36 @@ public class LevelManager : MonoBehaviour
         set { PlayerPrefs.SetInt("nivelesCompletados", value); PlayerPrefs.Save(); }
     }
 
+    int pistasRestantes;
+
     void Awake()
     {
         Instancia = this;
+        AplicarConfiguracion();
+    }
+
+    // Lee los parámetros de dificultad del ScriptableObject del nivel (LevelConfig).
+    void AplicarConfiguracion()
+    {
+        if (config == null) config = Resources.Load<LevelConfig>("Niveles/Nivel" + numeroNivel);
+        if (config != null)
+        {
+            tiempoLimite = config.tiempoLimite;
+            dificultad = config.dificultad;
+            penalizacionFallo = config.penalizacionFallo;
+            pistas = config.pistas;
+            costoPista = config.costoPista;
+            sinDanio = sinDanio || config.sinDanio;
+        }
+        pistasRestantes = pistas;
     }
 
     void Start()
     {
+        Estaciones.PrepararNivel(this);   // nombre de la estación, obstáculos y presentación de la guía
         mascotas = FindObjectsByType<Mascota>(FindObjectsSortMode.InstanceID);
         System.Array.Sort(mascotas, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
-        jugadora = FindFirstObjectByType<PlayerController>();
+        jugadora = PlayerController.Instancia != null ? PlayerController.Instancia : FindFirstObjectByType<PlayerController>();
         tiempo = tiempoLimite;
         Jugando = true;
         MiniJuego.FactorTiempo = sinDanio ? 4f : 1f;
@@ -96,6 +123,7 @@ public class LevelManager : MonoBehaviour
 
     void Update()
     {
+        if (OpcionesJuego.BloqueaEntrada) return;   // juego en pausa
         var k = Keyboard.current;
 
         if (Jugando && !UIJuego.PanelAbierto && !UIJuego.NubeVisible && tiempoLimite > 0f && !terminando)
@@ -113,7 +141,10 @@ public class LevelManager : MonoBehaviour
             if (!gano && k.rKey.wasPressedThisFrame) Reiniciar();
         }
 
-        if (k != null && k.escapeKey.wasPressedThisFrame) SceneManager.LoadScene("Menu");
+        if (Jugando && k != null && k.hKey.wasPressedThisFrame && !UIJuego.PanelAbierto && !MiniJuego.Activo) PedirPista();
+
+        // Durante el juego Esc abre la pausa (OpcionesJuego); en la pantalla final vuelve al menú
+        if (k != null && k.escapeKey.wasPressedThisFrame && !Jugando) SceneManager.LoadScene("Menu");
 
         if (tiempoMensaje > 0f)
         {
@@ -124,7 +155,15 @@ public class LevelManager : MonoBehaviour
         if (textoAyuda != null)
         {
             var obj = jugadora != null ? jugadora.Objetivo : null;
-            textoAyuda.text = Jugando && obj != null && !UIJuego.PanelAbierto && !MiniJuego.Activo ? "Presiona E para " + obj.Accion : "";
+            bool libre = Jugando && !UIJuego.PanelAbierto && !MiniJuego.Activo;
+            var j2 = PlayerController.Jugador2;
+            var obj2 = j2 != null ? j2.Objetivo : null;
+            if (libre && j2 != null && (obj != null || obj2 != null))
+                textoAyuda.text = (obj != null ? "J1: Enter para " + obj.Accion : "") + (obj != null && obj2 != null ? "     ·     " : "")
+                                + (obj2 != null ? "J2: E para " + obj2.Accion : "");
+            else textoAyuda.text = !libre ? "" : obj != null ? "Presiona E para " + obj.Accion
+                : pistas < 0 ? "¿Perdida? Presiona H para una pista"
+                : pistasRestantes > 0 ? "Presiona H para una pista (quedan " + pistasRestantes + ")" : "";
         }
 
         ActualizarHUD();
@@ -161,13 +200,7 @@ public class LevelManager : MonoBehaviour
 
     string Verbo()
     {
-        switch (tipo)
-        {
-            case TipoNivel.Curar: return "cura a las mascotas heridas";
-            case TipoNivel.Alimentar: return "alimenta a las mascotas con hambre";
-            case TipoNivel.Banar: return "baña a las mascotas sucias";
-        }
-        return "cuida a las mascotas";
+        return Estaciones.VerboMision(tipo);
     }
 
     string TextoMision()
@@ -175,7 +208,7 @@ public class LevelManager : MonoBehaviour
         if (gano) return "¡Completada!";
         if (!habloConGuia) return "habla con la " + nombreGuia + " (acércate y pulsa E).";
         if (tipo == TipoNivel.Adopcion)
-            return "recoge los collares y entrega cada mascota a una familia (" + adoptadas + "/" + mascotas.Length + ").";
+            return "recoge los collares, abriga a cada mascota y llévala con una familia (" + adoptadas + "/" + mascotas.Length + ").";
         if (cuidadas >= mascotas.Length) return "¡Todas las mascotas están bien!";
         if (items == 0)
             return "recoge " + nombreItems.ToLower() + " y " + Verbo() + " (" + cuidadas + "/" + mascotas.Length + ").";
@@ -194,7 +227,8 @@ public class LevelManager : MonoBehaviour
         if (habloConGuia) return;
         habloConGuia = true;
         Sonidos.Tocar("mision");
-        Mensaje("¡Misión recibida! Revisa el objetivo arriba y el mapa (M).", 3f);
+        // Ajuste por pruebas con usuarios (H2): pocas personas descubrieron las ayudas
+        Mensaje("¡Misión recibida! Revisa el objetivo arriba. Si te pierdes, presiona H: la pista te dice hacia dónde ir (mapa con M).", 6f);
     }
 
     public void AgregarItem(string nombre, int valor)
@@ -202,6 +236,7 @@ public class LevelManager : MonoBehaviour
         items += valor;
         recogidos += valor;
         Mensaje("Recogiste: " + nombre + " (tienes " + items + ")", 1.6f);
+        GameEvents.ItemRecogido(nombre, valor);
         ActualizarHUD();
     }
 
@@ -220,9 +255,9 @@ public class LevelManager : MonoBehaviour
             return false;
         }
         if (MiniJuego.Instancia == null) { CompletarCuidado(m, rescatista); return true; }
-        string verbo = m.necesidad == Necesidad.Herida ? "Curar a " : m.necesidad == Necesidad.Hambre ? "Alimentar a " : "Bañar a ";
         string especie = m.especie == Especie.Gato ? " (gato)" : " (perro)";
-        MiniJuego.Instancia.Iniciar(verbo + m.nombreMascota + especie, MiniJuego.PasosCuidado(m.necesidad, m.especie, dificultad), (ok, motivo) =>
+        var pasos = Estaciones.PasosCuidado(m.necesidad, m.especie, dificultad, m.nombreMascota) ?? MiniJuego.PasosCuidado(m.necesidad, m.especie, dificultad);
+        MiniJuego.Instancia.Iniciar(Estaciones.TituloCuidado(m.necesidad, m.nombreMascota) + especie, pasos, (ok, motivo) =>
         {
             if (!Jugando) return;
             if (ok) CompletarCuidado(m, rescatista);
@@ -252,8 +287,7 @@ public class LevelManager : MonoBehaviour
         seguidoras.Add(m);
         cuidadas++;
 
-        string hecho = necesidad == Necesidad.Herida ? " ya tiene sus heridas curadas" :
-                       necesidad == Necesidad.Hambre ? " ya comió y está feliz" : " ya se bañó y huele delicioso";
+        string hecho = Estaciones.Hecho(necesidad, m.nombreMascota);
         Mensaje("¡" + m.nombreMascota + hecho + "!", 2.5f);
         if (UIJuego.Instancia != null)
             UIJuego.Instancia.MostrarNube(m.transform, Consejos.Titulo(necesidad, false), Consejos.Texto(necesidad, m.especie, false));
@@ -283,6 +317,70 @@ public class LevelManager : MonoBehaviour
         return true;
     }
 
+    // ---------------------------------------------------------------- sistema de pistas (tecla H)
+    // Dice qué hacer y hacia dónde ir. Pistas limitadas por nivel; en niveles con tiempo cuestan segundos.
+    public void PedirPista()
+    {
+        if (pistas >= 0 && pistasRestantes <= 0)
+        {
+            Mensaje("Ya no te quedan pistas en este nivel. ¡Revisa la misión arriba y el mapa (M)!", 2.5f);
+            GameEvents.Error("sin pistas en este nivel");
+            return;
+        }
+
+        string que; Transform destino = null;
+        if (!habloConGuia)
+        {
+            var guia = FindFirstObjectByType<NPCDialogo>();
+            destino = guia != null ? guia.transform : null;
+            que = "habla primero con la " + nombreGuia + ": ella te explica la misión";
+        }
+        else if (items <= 0)
+        {
+            destino = MasCercano(FindObjectsByType<Coleccionable>(FindObjectsSortMode.None));
+            que = destino != null ? "te falta un " + nombreItem + ": búscalo en la calle" : "ya recogiste todos los objetos";
+        }
+        else if (tipo == TipoNivel.Adopcion)
+        {
+            var familias = new List<Component>();
+            foreach (var a in FindObjectsByType<Adoptante>(FindObjectsSortMode.None)) if (!a.Adopto) familias.Add(a);
+            destino = MasCercano(familias.ToArray());
+            que = "lleva una mascota a una familia que quiera adoptar y responde bien su pregunta";
+        }
+        else
+        {
+            var pendientes = new List<Component>();
+            foreach (var m in mascotas) if (m != null && !m.Cuidada) pendientes.Add(m);
+            destino = MasCercano(pendientes.ToArray());
+            que = "acércate a la mascota que aún necesita ayuda y pulsa E";
+        }
+
+        if (destino != null && jugadora != null)
+        {
+            float dx = destino.position.x - jugadora.transform.position.x;
+            que += Mathf.Abs(dx) < 1.5f ? " (¡está aquí cerca!)" : dx > 0 ? " (→ a la derecha, " + Mathf.RoundToInt(Mathf.Abs(dx)) + " m)" : " (← a la izquierda, " + Mathf.RoundToInt(Mathf.Abs(dx)) + " m)";
+        }
+
+        if (pistas >= 0) pistasRestantes--;
+        bool cobra = tiempoLimite > 0f && costoPista > 0f && pistas >= 0;
+        if (cobra) tiempo = Mathf.Max(1f, tiempo - costoPista);
+        Sonidos.Tocar("click");
+        GameEvents.Pista(que + (cobra ? "  (-" + costoPista + " s)" : ""));
+    }
+
+    Transform MasCercano(Component[] lista)
+    {
+        Transform mejor = null; float dmin = float.MaxValue;
+        if (jugadora == null || lista == null) return null;
+        foreach (var c in lista)
+        {
+            if (c == null) continue;
+            float d = Mathf.Abs(c.transform.position.x - jugadora.transform.position.x);
+            if (d < dmin) { dmin = d; mejor = c.transform; }
+        }
+        return mejor;
+    }
+
     IEnumerator GanarCuandoTermineNube()
     {
         terminando = true;
@@ -299,12 +397,13 @@ public class LevelManager : MonoBehaviour
         Sonidos.PausarMusica(true);
         Sonidos.Tocar("victoria");
         if (NivelesCompletados < numeroNivel) NivelesCompletados = numeroNivel;
+        GameEvents.NivelCompletado(numeroNivel);
         if (UIJuego.Instancia != null) UIJuego.Instancia.MarcarNivelCompletado(numeroNivel);
         Mensaje("", 0f);
         if (panelFin == null) return;
         panelFin.SetActive(true);
         textoFin.text = (esUltimoNivel
-            ? "¡FELICIDADES, " + SeleccionPersonaje.Nombre.ToUpper() + "!\nTodas las mascotas encontraron un hogar."
+            ? "¡FELICIDADES, " + SeleccionPersonaje.NombreEquipo.ToUpper() + "!\nTodas las mascotas encontraron un hogar."
             : "¡NIVEL " + numeroNivel + " DE " + TotalNiveles + " COMPLETADO!")
             + "\n\n" + consejoFinal + "\n\n" +
             (esUltimoNivel ? "Pulsa Enter para ver los créditos" : "Pulsa Enter para ir al nivel " + (numeroNivel + 1) + ": " + NombresNiveles[numeroNivel]);

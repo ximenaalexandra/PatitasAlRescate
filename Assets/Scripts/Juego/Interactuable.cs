@@ -18,7 +18,8 @@ public abstract class Interactuable : MonoBehaviour
     {
         if (indicador == null) return;
         var j = PlayerController.Instancia;
-        bool mostrar = j != null && j.Objetivo == this && !UIJuego.PanelAbierto;
+        var j2 = PlayerController.Jugador2;
+        bool mostrar = ((j != null && j.Objetivo == this) || (j2 != null && j2.Objetivo == this)) && !UIJuego.PanelAbierto;
         if (indicador.activeSelf != mostrar) indicador.SetActive(mostrar);
     }
 }

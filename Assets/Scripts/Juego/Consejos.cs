@@ -56,8 +56,15 @@ public static class Consejos
 
     static int contador;
 
+    // Una nube sí y otra no, el consejo es de la estación del año (Estaciones.cs)
+    static bool TocaEstacion(Necesidad n, bool adopcion)
+    {
+        return contador % 2 == 0 && Estaciones.TituloConsejo(n, adopcion) != null;
+    }
+
     public static string Titulo(Necesidad n, bool adopcion)
     {
+        if (TocaEstacion(n, adopcion)) return Estaciones.TituloConsejo(n, adopcion);
         if (adopcion) return "¿Por qué es importante adoptar?";
         switch (n)
         {
@@ -75,7 +82,8 @@ public static class Consejos
         if (adopcion) lista = Adoptar;
         else if (n == Necesidad.Hambre) lista = e == Especie.Gato ? AlimentarGato : AlimentarPerro;
         else if (n == Necesidad.Sucia) lista = e == Especie.Gato ? BanarGato : BanarPerro;
-        string principal = lista[contador % lista.Length];
+        string principal = lista[(contador / 2) % lista.Length];
+        if (TocaEstacion(n, adopcion)) principal = Estaciones.Consejo();
         string respeto = Respeto[contador % Respeto.Length];
         contador++;
         return principal + "\n\n" + respeto;

@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// Efectos de sonido y música de fondo. Desde cualquier script: Sonidos.Tocar("salto");
+// Efectos de sonido y música de fondo (una pista por escena). Desde cualquier script: Sonidos.Tocar("salto");
 public class Sonidos : MonoBehaviour
 {
     public static Sonidos Instancia;
@@ -20,12 +20,17 @@ public class Sonidos : MonoBehaviour
         Instancia = this;
         fuenteEfectos = gameObject.AddComponent<AudioSource>();
         fuenteEfectos.playOnAwake = false;
+        // Música de fondo por escena (Momento 3): Resources/Musica/<nombre de la escena>.wav
+        //   Menu · Nivel1 primavera · Nivel2 verano · Nivel3 otoño · Nivel4 invierno (feria, reto final)
+        // Si no existe la pista de la escena, se usa la asignada en el Inspector.
+        var propia = Resources.Load<AudioClip>("Musica/" + gameObject.scene.name);
+        if (propia != null) musica = propia;
         if (musica != null)
         {
             fuenteMusica = gameObject.AddComponent<AudioSource>();
             fuenteMusica.clip = musica;
             fuenteMusica.loop = true;
-            fuenteMusica.volume = volumenMusica;
+            fuenteMusica.volume = volumenMusica * OpcionesJuego.VolMusica;
             fuenteMusica.Play();
         }
     }
@@ -36,9 +41,16 @@ public class Sonidos : MonoBehaviour
         foreach (var e in Instancia.efectos)
             if (e.nombre == nombre && e.clip != null)
             {
-                Instancia.fuenteEfectos.PlayOneShot(e.clip, e.volumen > 0f ? e.volumen : 1f);
+                Instancia.fuenteEfectos.PlayOneShot(e.clip, (e.volumen > 0f ? e.volumen : 1f) * OpcionesJuego.VolEfectos);
                 return;
             }
+    }
+
+    // Aplica el volumen de música elegido en Opciones/Pausa (se guarda en PlayerPrefs)
+    public static void AplicarVolumen()
+    {
+        if (Instancia == null || Instancia.fuenteMusica == null) return;
+        Instancia.fuenteMusica.volume = Instancia.volumenMusica * OpcionesJuego.VolMusica;
     }
 
     // Baja la música un momento (por ejemplo, para que se escuche la fanfarria de victoria)

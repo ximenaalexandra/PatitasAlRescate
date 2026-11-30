@@ -4,10 +4,20 @@ using UnityEngine.InputSystem;
 
 // Control de la rescatista: caminar, correr, saltar, interactuar (E) y mirar el mapa en el celular (M).
 // Tiene 3 corazones de vida y una barra de poder (energía).
+// En modo 2 jugadores cada rescatista tiene SUS PROPIOS corazones y su propio poder.
+// Si una se queda sin corazones cae al suelo; la compañera la levanta acercándose a ella.
+// Solo se pierde el nivel si las dos quedan sin corazones al mismo tiempo.
 [RequireComponent(typeof(Rigidbody2D))]
 public class PlayerController : MonoBehaviour
 {
-    public static PlayerController Instancia;
+    public static PlayerController Instancia;   // jugadora principal (Jugador 1)
+    public static PlayerController Jugador2;    // solo existe en el modo 2 jugadores (ModoCooperativo.cs)
+
+    [Header("Modo 2 jugadores")]
+    [Tooltip("0 = un jugador (flechas o A/W/D) · 1 = Jugador 1 (flechas) · 2 = Jugador 2 (A/W/D)")]
+    public int numeroJugador = 0;
+    [Tooltip("-1 = usa la rescatista elegida en el menú")]
+    public int indicePersonaje = -1;
 
     [Header("Personajes elegibles (Sofi, Luna, Mía)")]
     public RuntimeAnimatorController[] personajes;
@@ -42,11 +52,14 @@ public class PlayerController : MonoBehaviour
     float tiempoAccion;
     bool mapaFijo; // Tab deja el mapa abierto
     float invulnerable;
+    float tiempoAyuda;   // segundos que la compañera lleva junto a ella para levantarla
+    public const float DistanciaAyuda = 1.3f;
+    public const float SegundosAyuda = 1.2f;
     string estadoActual = "";
 
     void Awake()
     {
-        Instancia = this;
+        if (numeroJugador == 2) Jugador2 = this; else Instancia = this;
         rb = GetComponent<Rigidbody2D>();
         anim = GetComponent<Animator>();
         sr = GetComponent<SpriteRenderer>();
@@ -57,11 +70,23 @@ public class PlayerController : MonoBehaviour
 
     void AplicarPersonaje()
     {
-        int i = SeleccionPersonaje.Indice;
+        int i = indicePersonaje >= 0 ? indicePersonaje : SeleccionPersonaje.Indice;
         if (personajes != null && i < personajes.Length && personajes[i] != null)
             anim.runtimeAnimatorController = personajes[i];
+        else
+        {
+            // Rescatistas nuevas (p. ej. Tomás) se cargan de Assets/Resources/Personajes/
+            var extra = Resources.Load<RuntimeAnimatorController>("Personajes/Rescatista_" + QuitarTildes(SeleccionPersonaje.Nombres[i]));
+            if (extra != null) anim.runtimeAnimatorController = extra;
+        }
         if (i == 1) velocidad *= 1.2f;            // Luna: veloz
         if (i == 2) regeneracionPoder *= 1.5f;    // Mía: enérgica
+        if (i == 3) gastoCorrer *= 0.7f;          // Tomás: resistente
+    }
+
+    static string QuitarTildes(string s)
+    {
+        return s.Replace("á", "a").Replace("é", "e").Replace("í", "i").Replace("ó", "o").Replace("ú", "u");
     }
 
     void Start()
@@ -77,6 +102,7 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        if (OpcionesJuego.BloqueaEntrada) return;   // juego en pausa
         float dt = Time.deltaTime;
         var k = Keyboard.current;
 
@@ -90,7 +116,20 @@ public class PlayerController : MonoBehaviour
         UsandoCelular = false;
         Objetivo = null;
 
-        if (Derrotada) { Frenar(); Reproducir("Player_Derrota"); return; }
+        if (Derrotada)
+        {
+            Frenar();
+            Corriendo = false;
+            Reproducir("Player_Derrota");
+            // Una jugadora caída también puede pasar el texto de los diálogos
+            if (UIJuego.PanelAbierto && numeroJugador != 2 && k != null && (k.eKey.wasPressedThisFrame || k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame))
+            {
+                Sonidos.Tocar("dialogo");
+                UIJuego.Instancia.Avanzar();
+            }
+            EsperarAyuda(dt);
+            return;
+        }
         if (nivel != null && !nivel.Jugando) { Frenar(); Reproducir("Player_Idle"); return; }
 
         // Durante un minijuego de cuidado la rescatista se queda agachada atendiendo a la mascota
@@ -107,7 +146,8 @@ public class PlayerController : MonoBehaviour
         {
             Frenar();
             Reproducir("Player_Idle");
-            if (k != null && (k.eKey.wasPressedThisFrame || k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame))
+            // En modo 2 jugadores solo la Jugadora 1 avanza el texto (si no, se saltarían líneas)
+            if (numeroJugador != 2 && k != null && (k.eKey.wasPressedThisFrame || k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame))
             {
                 Sonidos.Tocar("dialogo");
                 UIJuego.Instancia.Avanzar();
@@ -129,8 +169,9 @@ public class PlayerController : MonoBehaviour
 
         float x = 0f;
         bool correr = false, saltar = false, interactuar = false;
-        if (k != null)
+        if (k != null && numeroJugador == 0)
         {
+            // Un jugador: flechas o A/W/D
             if (k.leftArrowKey.isPressed || k.aKey.isPressed) x -= 1f;
             if (k.rightArrowKey.isPressed || k.dKey.isPressed) x += 1f;
             correr = k.leftShiftKey.isPressed || k.rightShiftKey.isPressed;
@@ -138,6 +179,26 @@ public class PlayerController : MonoBehaviour
             interactuar = k.eKey.wasPressedThisFrame;
             if (k.tabKey.wasPressedThisFrame) mapaFijo = !mapaFijo;
             UsandoCelular = k.mKey.isPressed || mapaFijo;
+        }
+        else if (k != null && numeroJugador == 1)
+        {
+            // Jugador 1: ← → caminar · ↑ saltar · Enter hablar/cuidar · Shift derecho correr · M/Tab mapa
+            if (k.leftArrowKey.isPressed) x -= 1f;
+            if (k.rightArrowKey.isPressed) x += 1f;
+            correr = k.rightShiftKey.isPressed;
+            saltar = k.upArrowKey.wasPressedThisFrame;
+            interactuar = k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame;
+            if (k.tabKey.wasPressedThisFrame) mapaFijo = !mapaFijo;
+            UsandoCelular = k.mKey.isPressed || mapaFijo;
+        }
+        else if (k != null && numeroJugador == 2)
+        {
+            // Jugador 2: A D caminar · W saltar · E hablar/cuidar · Shift izquierdo correr
+            if (k.aKey.isPressed) x -= 1f;
+            if (k.dKey.isPressed) x += 1f;
+            correr = k.leftShiftKey.isPressed;
+            saltar = k.wKey.wasPressedThisFrame;
+            interactuar = k.eKey.wasPressedThisFrame;
         }
 
         correr = correr && x != 0f && !UsandoCelular && Poder > 1f;
@@ -248,21 +309,80 @@ public class PlayerController : MonoBehaviour
     {
         if (invulnerable > 0f || Derrotada) return;
         if (nivel != null && (!nivel.Jugando || UIJuego.PanelAbierto || MiniJuego.Activo || nivel.sinDanio)) return;
-        Vidas = Mathf.Max(0, Vidas - danio);
+        Vidas = Mathf.Max(0, Vidas - danio);   // cada jugadora pierde solo sus propios corazones
         invulnerable = 1.5f;
         Sonidos.Tocar("dano");
+        GameEvents.Danio();
         rb.linearVelocity = new Vector2(rb.linearVelocity.x, 4f);
         ActualizarHUD();
-        if (Derrotada && nivel != null) nivel.PerderNivel("¡Perdiste tus tres corazones!");
-        else if (nivel != null) nivel.Mensaje("¡Auch! Perdiste un corazón. Salta los obstáculos con Espacio.", 1.8f);
+        if (nivel == null) return;
+
+        var otra = Companera();
+        if (Derrotada)
+        {
+            tiempoAyuda = 0f;
+            if (otra == null) nivel.PerderNivel("¡Perdiste tus tres corazones!");
+            else if (otra.Derrotada) nivel.PerderNivel("¡Las dos rescatistas se quedaron sin corazones!");
+            else nivel.Mensaje("¡J" + numeroJugador + " se quedó sin corazones! J" + otra.numeroJugador + ": acércate a ella para ayudarla a levantarse.", 4f);
+        }
+        else nivel.Mensaje(numeroJugador == 0
+            ? "¡Auch! Perdiste un corazón. Salta los obstáculos con Espacio."
+            : "¡Auch! J" + numeroJugador + " perdió un corazón (le quedan " + Vidas + "). J1 salta con ↑ y J2 con W.", 1.8f);
+    }
+
+    // Modo 2 jugadores: la jugadora caída se levanta cuando su compañera se queda a su lado un momento
+    void EsperarAyuda(float dt)
+    {
+        var otra = Companera();
+        if (otra == null || otra.Derrotada || nivel == null || !nivel.Jugando || MiniJuego.Activo) { tiempoAyuda = 0f; return; }
+        if (Mathf.Abs(otra.transform.position.x - transform.position.x) <= DistanciaAyuda)
+        {
+            tiempoAyuda += dt;
+            if (tiempoAyuda >= SegundosAyuda) Revivir(1);
+        }
+        else tiempoAyuda = 0f;
+    }
+
+    // Vuelve a ponerse de pie con algunos corazones (y un momento sin recibir daño)
+    public void Revivir(int corazones)
+    {
+        Vidas = Mathf.Clamp(corazones, 1, vidasMax);
+        invulnerable = 2f;
+        tiempoAyuda = 0f;
+        estadoActual = "";
+        Sonidos.Tocar("curado");
+        ActualizarHUD();
+        string quien = numeroJugador == 0 ? "Te levantaste" : "J" + numeroJugador + " se levantó";
+        if (nivel != null) nivel.Mensaje("¡" + quien + " con " + Vidas + (Vidas == 1 ? " corazón" : " corazones") + "! El trabajo en equipo salva el día.", 2.5f);
+    }
+
+    // La otra jugadora del equipo (null si se juega solo)
+    PlayerController Companera()
+    {
+        if (numeroJugador == 1) return Jugador2;
+        if (numeroJugador == 2) return Instancia;
+        return null;
+    }
+
+    // Devuelve una jugadora que esté corriendo o saltando cerca de x (para las mascotas miedosas)
+    public static PlayerController CorriendoCerca(float x, float distancia)
+    {
+        if (Instancia != null && Instancia.Corriendo && Mathf.Abs(Instancia.transform.position.x - x) < distancia) return Instancia;
+        if (Jugador2 != null && Jugador2.Corriendo && Mathf.Abs(Jugador2.transform.position.x - x) < distancia) return Jugador2;
+        return null;
+    }
+
+    void OnDestroy()
+    {
+        if (Jugador2 == this) Jugador2 = null;
     }
 
     void ActualizarHUD()
     {
         var ui = UIJuego.Instancia;
         if (ui == null) return;
-        ui.ActualizarVidas(Vidas);
-        ui.ActualizarPoder(Poder / poderMax);
+        ui.ActualizarVidas(Vidas, numeroJugador);              // cada jugadora tiene su fila de corazones
+        ui.ActualizarPoder(Poder / poderMax, numeroJugador);   // y su propia barra de poder
     }
 
     void Reproducir(string estado)

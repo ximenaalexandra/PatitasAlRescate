@@ -46,16 +46,8 @@ public class Mascota : Interactuable
 
     public override string Accion
     {
-        get
-        {
-            switch (necesidad)
-            {
-                case Necesidad.Herida: return "curar las heridas de " + nombreMascota;
-                case Necesidad.Hambre: return "darle de comer a " + nombreMascota;
-                case Necesidad.Sucia: return "bañar a " + nombreMascota;
-            }
-            return "acariciar a " + nombreMascota;
-        }
+        // La emergencia cambia con la estación del nivel (Estaciones.cs)
+        get { return Estaciones.Accion(necesidad, nombreMascota); }
     }
 
     public override bool PuedeInteractuar { get { return !Cuidada && necesidad != Necesidad.Ninguna; } }
@@ -152,9 +144,8 @@ public class Mascota : Interactuable
         if (asustadiza && !Cuidada && !Rescatada && necesidad != Necesidad.Herida)
         {
             enfriamiento -= Time.deltaTime;
-            var j = PlayerController.Instancia;
-            if (huyendo <= 0f && enfriamiento <= 0f && j != null && j.Corriendo && !MiniJuego.Activo
-                && Mathf.Abs(j.transform.position.x - transform.position.x) < 3.2f)
+            var j = PlayerController.CorriendoCerca(transform.position.x, 3.2f);   // J1 o J2
+            if (huyendo <= 0f && enfriamiento <= 0f && j != null && !MiniJuego.Activo)
             {
                 float lado = Mathf.Sign(transform.position.x - j.transform.position.x);
                 if (lado == 0f) lado = 1f;
@@ -182,6 +173,8 @@ public class Mascota : Interactuable
             }
         }
 
+        // Si la J2 se retira a mitad del nivel, sus mascotas pasan a seguir a la J1
+        if (Rescatada && objetivo == null && PlayerController.Instancia != null) Seguir(PlayerController.Instancia.transform, lugarEnFila);
         if (Rescatada && objetivo != null)
         {
             // las personas miran a la derecha cuando flipX = false; la mascota se ubica a su espalda

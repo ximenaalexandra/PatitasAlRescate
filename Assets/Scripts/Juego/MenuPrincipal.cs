@@ -4,6 +4,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 // Menú principal: Jugar (elegir rescatista), Niveles (ver los 4 niveles y el progreso), Créditos y Salir.
+// Instrucciones (I) y Opciones de sonido (O) las agrega OpcionesJuego.cs.
 public class MenuPrincipal : MonoBehaviour
 {
     public static bool mostrarCreditosAlIniciar;
@@ -32,6 +33,7 @@ public class MenuPrincipal : MonoBehaviour
 
     void Update()
     {
+        if (OpcionesJuego.BloqueaEntrada) return;   // panel de instrucciones/opciones abierto
         var k = Keyboard.current;
         if (k == null) return;
         if (panelMenu.activeSelf)
@@ -58,7 +60,8 @@ public class MenuPrincipal : MonoBehaviour
         else if (k.escapeKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame) Volver();
     }
 
-    public void Jugar() { nivelElegido = 1; Mostrar(panelSeleccion); }
+    // Jugar: primero se elige 1 o 2 jugadores y luego la rescatista de cada uno (SeleccionJugadores.cs)
+    public void Jugar() { nivelElegido = 1; Sonidos.Tocar("click"); SeleccionJugadores.Abrir(nivelElegido); }
     public void VerNiveles() { ActualizarNiveles(); Mostrar(panelNiveles); }
     public void VerCreditos() { Mostrar(panelCreditos); }
     public void Volver() { Mostrar(panelMenu); }
@@ -70,7 +73,8 @@ public class MenuPrincipal : MonoBehaviour
     {
         if (!Disponible(nivel)) return;
         nivelElegido = nivel;
-        Mostrar(panelSeleccion);
+        Sonidos.Tocar("click");
+        SeleccionJugadores.Abrir(nivelElegido);
     }
 
     void ActualizarNiveles()

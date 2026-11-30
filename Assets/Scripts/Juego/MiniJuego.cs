@@ -148,7 +148,7 @@ public class MiniJuego : MonoBehaviour
 
     void Update()
     {
-        if (!activo) return;
+        if (!activo || OpcionesJuego.BloqueaEntrada) return;
         var k = Keyboard.current;
         float dt = Time.deltaTime;
 
@@ -206,6 +206,7 @@ public class MiniJuego : MonoBehaviour
                         if (fallos <= p.fallosPermitidos) Sonidos.Tocar("error");
                         if (fallos > p.fallosPermitidos) { Fallar("Te equivocaste de flecha. Hay que hacerlo con calma y cuidado."); return; }
                         textoResultado.text = "<color=#ff8080>¡Flecha equivocada! Empieza de nuevo.</color>";
+                        GameEvents.Error("flecha equivocada, empieza de nuevo");
                     }
                 }
                 break;
@@ -230,6 +231,7 @@ public class MiniJuego : MonoBehaviour
                         if (fallos > p.fallosPermitidos) { Fallar("Fallaste el momento justo."); return; }
                         Sonidos.Tocar("error");
                         textoResultado.text = "<color=#ff8080>¡Casi! Quedan " + (p.fallosPermitidos - fallos + 1) + " intento(s).</color>";
+                        GameEvents.Error("¡casi! inténtalo otra vez");
                     }
                 }
                 break;
@@ -292,6 +294,7 @@ public class MiniJuego : MonoBehaviour
     {
         Sonidos.Tocar("acierto");
         textoResultado.text = "<color=#80ff9a>" + texto + "</color>";
+        GameEvents.Acierto(texto);
         if (pasos[indice].tipo == Tipo.Secuencia) posSecuencia = secuencia.Length;
         Dibujar();
         indice++;
@@ -309,6 +312,7 @@ public class MiniJuego : MonoBehaviour
     {
         Sonidos.Tocar("error");
         textoResultado.text = "<color=#ff8080>" + texto + "</color>";
+        GameEvents.Error(texto);
         termino = true;
         exito = false;
         motivo = texto;
@@ -340,6 +344,12 @@ public class MiniJuego : MonoBehaviour
         };
     }
 
+    // Para que Estaciones.cs pueda crear preguntas de opción múltiple
+    public static Paso CrearOpcion(string nombre, string correcta, string[] incorrectas, string porQue, float tiempo)
+    {
+        return Opcion(nombre, correcta, incorrectas, porQue, tiempo);
+    }
+
     // d = dificultad del nivel (1 a 3)
     public static List<Paso> PasosCuidado(Necesidad n, Especie e, int d)
     {
@@ -347,8 +357,9 @@ public class MiniJuego : MonoBehaviour
         bool gato = e == Especie.Gato;
         if (n == Necesidad.Herida)
         {
-            l.Add(Opcion("Elegir con qué limpiar la herida", "Suero fisiológico", new[] { "Alcohol", "Jabón de loza", "Agua oxigenada pura" },
-                "El alcohol y el jabón arden e irritan la herida. Se lava con suero fisiológico.", 13f - 2f * d));
+            // Ajuste por pruebas con usuarios (H1): "alcohol" y "medicamentos para personas" salen SIEMPRE como opciones incorrectas
+            l.Add(Opcion("Elegir con qué limpiar la herida", "Suero fisiológico", new[] { "Alcohol", "Pastillas o pomada para personas" },
+                "¡Nunca uses alcohol ni medicamentos para personas! Arden, irritan y pueden ser tóxicos para perros y gatos. La herida se lava con suero fisiológico.", 13f - 2f * d));
             l.Add(new Paso
             {
                 tipo = Tipo.Secuencia, nombre = "Limpiar la herida con suavidad", largo = 3 + d, tiempo = 8f - d,
@@ -408,6 +419,7 @@ public class MiniJuego : MonoBehaviour
         var op = Opcion("Pregunta de adopción responsable", correcta, incorrectas, porQue, 0f);
         op.instruccion = pregunta + "\n(Elige con 1, 2 o 3)";
         l.Add(op);
+        if (Estaciones.Actual == Estacion.Invierno) l.Add(Estaciones.PasoAbrigo());   // en invierno hay que abrigarla
         l.Add(new Paso
         {
             tipo = Tipo.Tiempo, nombre = "Ponerle el collar con placa", aciertos = 1, velocidad = 1.1f, ancho = 0.18f,
